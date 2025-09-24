@@ -4,197 +4,198 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Instagram Non‑Followers Checker</title>
-  <!-- Tailwind (CDN for simple static hosting) -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <!-- React 18 UMD -->
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <meta name="description" content="Local, private tool to compare Instagram followers vs following from your JSON export." />
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif;background:#fafafa;color:#111;margin:0}
+    .wrap{max-width:900px;margin:0 auto;padding:24px}
+    .card{background:#fff;border-radius:16px;box-shadow:0 10px 20px rgba(0,0,0,.06);padding:20px}
+    .grid{display:grid;gap:24px}
+    @media(min-width:800px){.grid{grid-template-columns:1fr 1fr}}
+    button{border:0;border-radius:999px;background:#111;color:#fff;padding:10px 14px;cursor:pointer}
+    button[disabled]{opacity:.45;cursor:not-allowed}
+    input[type=file]{padding:10px;border:1px solid #ddd;border-radius:10px;width:100%}
+    .muted{color:#666;font-size:.9rem}
+    .list{max-height:350px;overflow:auto;border:1px solid #eee;border-radius:12px}
+    .list li{padding:8px 12px;border-top:1px solid #f2f2f2;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-size:.9rem}
+    .row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+    code{background:#f4f4f4;padding:2px 6px;border-radius:6px}
+    summary{cursor:pointer}
+    pre{background:#f4f4f4;padding:12px;border-radius:12px;white-space:pre-wrap}
+  </style>
 </head>
-<body class="bg-neutral-50 text-neutral-900">
-  <div id="root"></div>
+<body>
+  <div class="wrap">
+    <header style="margin-bottom:16px">
+      <h1 style="margin:0 0 6px 0">Instagram Non‑Followers Checker</h1>
+      <div class="muted">Local, private, and fast. Upload your Instagram export JSON files, then click the button.</div>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <h3>1) Upload Followers file(s)</h3>
+        <div class="muted">Upload <code>followers_1.json</code> (and <em>followers_2.json</em> etc. if present)</div>
+        <input id="followersInput" type="file" accept="application/json" multiple />
+        <div style="margin-top:8px" class="muted">Loaded: <strong id="followersCount">0</strong></div>
+        <div style="margin-top:8px"><button id="loadFollowersBtn" disabled>Load Followers</button></div>
+      </div>
+      <div class="card">
+        <h3>2) Upload Following file(s)</h3>
+        <div class="muted">Upload <code>following.json</code> (and other following files if present)</div>
+        <input id="followingInput" type="file" accept="application/json" multiple />
+        <div style="margin-top:8px" class="muted">Loaded: <strong id="followingCount">0</strong></div>
+        <div style="margin-top:8px"><button id="loadFollowingBtn" disabled>Load Following</button></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:24px">
+      <h3>3) Compare</h3>
+      <button id="compareBtn" disabled>Find Non‑Followers</button>
+      <div class="row" style="margin-top:12px">
+        <div>
+          <div class="muted">Results</div>
+          <div id="resultLabel" style="font-weight:600">0 accounts</div>
+        </div>
+        <button id="exportBtn" disabled>Export CSV</button>
+      </div>
+      <ul id="results" class="list" style="margin-top:10px"></ul>
+    </div>
+
+    <div class="card" style="margin-top:24px">
+      <h3>Activity & Help</h3>
+      <pre id="log">Logs will appear here...</pre>
+      <details style="margin-top:8px">
+        <summary>What if my files don’t parse?</summary>
+        <p class="muted">Make sure you selected the <strong>JSON</strong> format when requesting your Instagram export. This tool searches for <code>string_list_data[].value</code> fields anywhere in the JSON and should work for most exports. If yours still won’t load, open the JSON in a text editor and confirm it contains your usernames. You can also combine multiple followers files in one upload.</p>
+      </details>
+    </div>
+
+    <footer class="muted" style="margin-top:18px;text-align:center">Built for one‑click comparisons. All processing happens in your browser.</footer>
+  </div>
 
   <script>
-    const { useMemo, useState } = React;
+    // ---- state ----
+    let followersSet = new Set();
+    let followingSet = new Set();
 
-    function App() {
-      const [followerFiles, setFollowerFiles] = useState([]);
-      const [followingFiles, setFollowingFiles] = useState([]);
-      const [followers, setFollowers] = useState(new Set());
-      const [following, setFollowing] = useState(new Set());
-      const [nonFollowers, setNonFollowers] = useState([]);
-      const [log, setLog] = useState("");
-      const [busy, setBusy] = useState(false);
+    const qs = (s) => document.querySelector(s);
+    const followersInput = qs('#followersInput');
+    const followingInput = qs('#followingInput');
+    const loadFollowersBtn = qs('#loadFollowersBtn');
+    const loadFollowingBtn = qs('#loadFollowingBtn');
+    const followersCountEl = qs('#followersCount');
+    const followingCountEl = qs('#followingCount');
+    const compareBtn = qs('#compareBtn');
+    const exportBtn = qs('#exportBtn');
+    const resultsEl = qs('#results');
+    const resultLabel = qs('#resultLabel');
+    const logEl = qs('#log');
 
-      function appendLog(msg) {
-        setLog((prev) => (prev ? prev + "
-" + msg : msg));
-      }
-
-      async function readFiles(files) {
-        const texts = await Promise.all(
-          Array.from(files).map(
-            (f) =>
-              new Promise((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(String(reader.result || ""));
-                reader.onerror = () => reject(reader.error);
-                reader.readAsText(f);
-              })
-          )
-        );
-        const jsons = [];
-        texts.forEach((t, idx) => {
-          try {
-            jsons.push(JSON.parse(t));
-          } catch (e) {
-            appendLog(`⚠️ Could not parse ${files[idx]?.name || "file"} as JSON.`);
-          }
-        });
-        return jsons;
-      }
-
-      function extractUsernames(obj) {
-        const out = [];
-        const seen = new Set();
-        function walk(node) {
-          if (!node || typeof node !== "object" || seen.has(node)) return;
-          seen.add(node);
-          if (Array.isArray(node)) { node.forEach(walk); return; }
-          if (node.string_list_data && Array.isArray(node.string_list_data)) {
-            node.string_list_data.forEach((entry) => {
-              const v = (entry && typeof entry.value === "string" && entry.value.trim()) || "";
-              if (v) out.push(v.toLowerCase());
-            });
-          }
-          Object.values(node).forEach(walk);
-        }
-        walk(obj);
-        return out;
-      }
-
-      async function loadFollowers() {
-        setBusy(true);
-        setFollowers(new Set());
-        try {
-          const jsons = await readFiles(followerFiles);
-          const all = [];
-          jsons.forEach((j) => all.push(...extractUsernames(j)));
-          const set = new Set(all);
-          setFollowers(set);
-          appendLog(`✅ Loaded ${set.size} follower usernames from ${jsons.length} file(s).`);
-        } finally {
-          setBusy(false);
-        }
-      }
-
-      async function loadFollowing() {
-        setBusy(true);
-        setFollowing(new Set());
-        try {
-          const jsons = await readFiles(followingFiles);
-          const all = [];
-          jsons.forEach((j) => all.push(...extractUsernames(j)));
-          const set = new Set(all);
-          setFollowing(set);
-          appendLog(`✅ Loaded ${set.size} following usernames from ${jsons.length} file(s).`);
-        } finally {
-          setBusy(false);
-        }
-      }
-
-      function computeNonFollowers() {
-        if (!followers.size || !following.size) {
-          appendLog("ℹ️ Please load both Followers and Following first.");
-          return;
-        }
-        const diff = [];
-        following.forEach((u) => { if (!followers.has(u)) diff.push(u); });
-        diff.sort((a, b) => a.localeCompare(b));
-        setNonFollowers(diff);
-        appendLog(`📊 Found ${diff.length} accounts you follow that don't follow you back.`);
-      }
-
-      function downloadCSV() {
-        const header = "username
-";
-        const body = nonFollowers.map((u) => `${u}`).join("
-");
-        const blob = new Blob([header + body], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = "non_followers.csv";
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      }
-
-      const followersCount = useMemo(() => followers.size, [followers]);
-      const followingCount = useMemo(() => following.size, [following]);
-
-      return (
-        React.createElement('div', { className: 'min-h-screen w-full p-6' },
-          React.createElement('div', { className: 'max-w-4xl mx-auto' },
-            React.createElement('header', { className: 'mb-6' },
-              React.createElement('h1', { className: 'text-3xl font-bold tracking-tight' }, 'Instagram Non‑Followers Checker'),
-              React.createElement('p', { className: 'text-sm text-neutral-600 mt-1' }, 'Local, private, and fast. Upload your Instagram export JSON files, then click the button.')
-            ),
-            React.createElement('section', { className: 'grid md:grid-cols-2 gap-6' },
-              React.createElement('div', { className: 'bg-white rounded-2xl shadow p-5' },
-                React.createElement('h2', { className: 'font-semibold mb-2' }, '1) Upload Followers file(s)'),
-                React.createElement('p', { className: 'text-sm text-neutral-600 mb-3' }, 'Upload ', React.createElement('code', null, 'followers_1.json'), ' (and ', React.createElement('em', null, 'followers_2.json'), ' etc. if present)'),
-                React.createElement('input', { type: 'file', accept: 'application/json', multiple: true, onChange: (e) => setFollowerFiles(e.target.files || []), className: 'block w-full border rounded-lg p-2' }),
-                React.createElement('button', { onClick: loadFollowers, disabled: !followerFiles.length || busy, className: 'mt-3 px-4 py-2 rounded-2xl bg-black text-white disabled:opacity-40' }, 'Load Followers'),
-                React.createElement('div', { className: 'mt-2 text-sm' }, 'Loaded: ', React.createElement('strong', null, followersCount))
-              ),
-              React.createElement('div', { className: 'bg-white rounded-2xl shadow p-5' },
-                React.createElement('h2', { className: 'font-semibold mb-2' }, '2) Upload Following file(s)'),
-                React.createElement('p', { className: 'text-sm text-neutral-600 mb-3' }, 'Upload ', React.createElement('code', null, 'following.json'), ' (and other following files if present)'),
-                React.createElement('input', { type: 'file', accept: 'application/json', multiple: true, onChange: (e) => setFollowingFiles(e.target.files || []), className: 'block w-full border rounded-lg p-2' }),
-                React.createElement('button', { onClick: loadFollowing, disabled: !followingFiles.length || busy, className: 'mt-3 px-4 py-2 rounded-2xl bg-black text-white disabled:opacity-40' }, 'Load Following'),
-                React.createElement('div', { className: 'mt-2 text-sm' }, 'Loaded: ', React.createElement('strong', null, followingCount))
-              )
-            ),
-            React.createElement('section', { className: 'mt-6 bg-white rounded-2xl shadow p-5' },
-              React.createElement('h2', { className: 'font-semibold mb-3' }, '3) Compare'),
-              React.createElement('button', { onClick: computeNonFollowers, disabled: busy || !followersCount || !followingCount, className: 'px-4 py-2 rounded-2xl bg-black text-white disabled:opacity-40' }, 'Find Non‑Followers'),
-              (nonFollowers.length > 0) ? (
-                React.createElement('div', { className: 'mt-4' },
-                  React.createElement('div', { className: 'flex items-center justify-between' },
-                    React.createElement('div', null,
-                      React.createElement('span', { className: 'text-sm text-neutral-600' }, 'Results'),
-                      React.createElement('div', { className: 'text-lg font-semibold' }, `${nonFollowers.length} accounts`)
-                    ),
-                    React.createElement('button', { onClick: downloadCSV, className: 'px-3 py-2 rounded-xl border' }, 'Export CSV')
-                  ),
-                  React.createElement('ul', { className: 'mt-3 max-h-80 overflow-auto border rounded-xl divide-y' },
-                    nonFollowers.map((u) => React.createElement('li', { key: u, className: 'px-3 py-2 font-mono text-sm' }, u))
-                  )
-                )
-              ) : ((followersCount || followingCount) ? (
-                React.createElement('p', { className: 'mt-3 text-sm text-neutral-600' }, 'No non‑followers found yet. Click the button above.')
-              ) : null)
-            ),
-            React.createElement('section', { className: 'mt-6 bg-white rounded-2xl shadow p-5' },
-              React.createElement('h2', { className: 'font-semibold mb-2' }, 'Activity & Help'),
-              React.createElement('pre', { className: 'bg-neutral-100 rounded-xl p-3 text-xs whitespace-pre-wrap' }, log || 'Logs will appear here...'),
-              React.createElement('details', { className: 'mt-3' },
-                React.createElement('summary', { className: 'cursor-pointer text-sm font-medium' }, 'What if my files don’t parse?'),
-                React.createElement('div', { className: 'text-sm text-neutral-700 mt-2 space-y-2' },
-                  React.createElement('p', null, 'Make sure you selected the ', React.createElement('strong', null, 'JSON'), ' format when requesting your Instagram export. If your export is very recent, the internal structure may differ. This tool searches for ', React.createElement('code', null, 'string_list_data[].value'), ' fields anywhere in the JSON and should work for most exports. If yours still won’t load, open the JSON in a text editor and confirm it contains your usernames. You can also combine multiple followers files in one upload.')
-                )
-              )
-            ),
-            React.createElement('footer', { className: 'mt-8 text-center text-xs text-neutral-500' }, 'Built for one‑click comparisons. All processing happens in your browser.')
-          )
-        )
-      );
+    function log(msg){
+      logEl.textContent = (logEl.textContent === 'Logs will appear here...' ? msg : logEl.textContent + '
+' + msg);
     }
 
-    const root = ReactDOM.createRoot(document.getElementById('root'));
-    root.render(React.createElement(App));
+    function enableCompareIfReady(){
+      compareBtn.disabled = !(followersSet.size && followingSet.size);
+    }
+
+    followersInput.addEventListener('change', () => {
+      loadFollowersBtn.disabled = followersInput.files.length === 0;
+    });
+    followingInput.addEventListener('change', () => {
+      loadFollowingBtn.disabled = followingInput.files.length === 0;
+    });
+
+    async function readFiles(fileList){
+      const arr = Array.from(fileList);
+      const texts = await Promise.all(arr.map(f => new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || ''));
+        r.onerror = () => reject(r.error);
+        r.readAsText(f);
+      })));
+      const jsons = [];
+      texts.forEach((t, i) => {
+        try { jsons.push(JSON.parse(t)); }
+        catch(e){ log(`⚠️ Could not parse ${arr[i]?.name || 'file'} as JSON.`); }
+      });
+      return jsons;
+    }
+
+    function extractUsernames(obj){
+      const out = [];
+      const seen = new Set();
+      function walk(node){
+        if(!node || typeof node !== 'object' || seen.has(node)) return;
+        seen.add(node);
+        if(Array.isArray(node)){ node.forEach(walk); return; }
+        if(node.string_list_data && Array.isArray(node.string_list_data)){
+          node.string_list_data.forEach(entry => {
+            const v = entry && typeof entry.value === 'string' && entry.value.trim();
+            if(v) out.push(v.toLowerCase());
+          });
+        }
+        Object.values(node).forEach(walk);
+      }
+      walk(obj);
+      return out;
+    }
+
+    loadFollowersBtn.addEventListener('click', async () => {
+      followersSet = new Set();
+      const jsons = await readFiles(followersInput.files);
+      const all = [];
+      jsons.forEach(j => all.push(...extractUsernames(j)));
+      followersSet = new Set(all);
+      followersCountEl.textContent = followersSet.size;
+      log(`✅ Loaded ${followersSet.size} follower usernames from ${jsons.length} file(s).`);
+      enableCompareIfReady();
+    });
+
+    loadFollowingBtn.addEventListener('click', async () => {
+      followingSet = new Set();
+      const jsons = await readFiles(followingInput.files);
+      const all = [];
+      jsons.forEach(j => all.push(...extractUsernames(j)));
+      followingSet = new Set(all);
+      followingCountEl.textContent = followingSet.size;
+      log(`✅ Loaded ${followingSet.size} following usernames from ${jsons.length} file(s).`);
+      enableCompareIfReady();
+    });
+
+    compareBtn.addEventListener('click', () => {
+      if(!(followersSet.size && followingSet.size)){
+        log('ℹ️ Please load both Followers and Following first.');
+        return;
+      }
+      const diff = [];
+      for(const u of followingSet){ if(!followersSet.has(u)) diff.push(u); }
+      diff.sort((a,b)=>a.localeCompare(b));
+      resultsEl.innerHTML = '';
+      diff.forEach(u => {
+        const li = document.createElement('li');
+        li.textContent = u;
+        resultsEl.appendChild(li);
+      });
+      resultLabel.textContent = `${diff.length} accounts`;
+      exportBtn.disabled = diff.length === 0;
+      exportBtn.dataset.rows = JSON.stringify(diff);
+      log(`📊 Found ${diff.length} accounts you follow that don't follow you back.`);
+    });
+
+    exportBtn.addEventListener('click', () => {
+      const rows = JSON.parse(exportBtn.dataset.rows || '[]');
+      const header = 'username
+';
+      const body = rows.map(u=>u).join('
+');
+      const blob = new Blob([header + body], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'non_followers.csv';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    });
   </script>
 </body>
 </html>
